@@ -22,11 +22,16 @@ OUT="$ROOT/ios-shots"; DATA="$(mktemp -d)"; IP="${SHOTS_IP:-100.64.0.11}"; PORT=
 # Android's. Named store-*; store/compose.py frames them.
 # SHOTS_ONLY=german for the app in German (the person's setting `language`), shots named de-*.
 # SHOTS_ONLY=projects for the list in projects and a project's page (on the in-app demo).
+# SHOTS_ONLY=settings for the Settings tab, its Tasks and replies and Profile pages, and Settings in dark mode.
 mkdir -p "$OUT" "$DATA/events"
-[ "${SHOTS_ONLY:-}" = workingchip ] && echo '{"workingChip":true}' > "$DATA/settings.json"
-[ "${SHOTS_ONLY:-}" = german ] && echo '{"language":"de"}' > "$DATA/settings.json"
+# The person's settings. Always a finished welcome tour (onboardedAt) and a name: without them the app puts the
+# tour ("What should Taskdesk call you?", OnboardingGate in OnboardingView.swift) over every shot.
+EXTRA='{}'
+[ "${SHOTS_ONLY:-}" = workingchip ] && EXTRA='{"workingChip":true}'
+[ "${SHOTS_ONLY:-}" = german ] && EXTRA='{"language":"de"}'
 # SHOTS_ONLY=models: the model picker (ModelPicker.swift) on ♥ with a favourite, and on the Claude tab; New task's Model row.
-[ "${SHOTS_ONLY:-}" = models ] && echo '{"favorites":[{"provider":"claude","model":"haiku"}]}' > "$DATA/settings.json"
+[ "${SHOTS_ONLY:-}" = models ] && EXTRA='{"favorites":[{"provider":"claude","model":"haiku"}]}'
+node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ name: "Sam", onboardedAt: Date.now(), ...JSON.parse(process.argv[2]) }))' "$DATA/settings.json" "$EXTRA"
 # The phone listener binds to a Tailscale address only: give the loopback one.
 ifconfig | grep -q "inet $IP " || sudo ifconfig lo0 alias "$IP" up
 NOW=$(($(date +%s) * 1000))
@@ -296,6 +301,9 @@ shot() { # name, wait seconds, launch args…
   sleep "$wait"
   xcrun simctl io "$DEV" screenshot ${SHOTS_DISPLAY:+--display="$SHOTS_DISPLAY" --mask=black} "$OUT/$name.png"
 }
+# One launch before the first shot: the first launches on a fresh server and simulator come up without the person
+# (Settings' profile card says "Add your name") or with an empty screen.
+shot _warmup 15; rm -f "$OUT/_warmup.png"
 # SHOTS_ONLY=serve: set up the demo server and the app, write $OUT/shot.sh (shot <name> <wait> <args…>) and keep the
 # server running, so shots can be taken by hand between pose changes (the Duo's Closed/Open in the simulator's
 # Device Hub). SHOTS_DISPLAY picks the screen (the Duo: primary = outer, primary-1 = inner).
@@ -475,6 +483,16 @@ if [ "${SHOTS_ONLY:-}" = german ]; then
   shot de-6-behavior 8 -demoSettings 1 -demoBehavior 1
   shot de-7-bot-tiles 10 -demoOpen demo-bot
   shot de-8-preview-new 10 -demoOpen demo-preview -previewSeenSince 0
+  kill %1 2>/dev/null || true; exit 0
+fi
+# SHOTS_ONLY=settings: the Settings tab, Tasks and replies, Profile, and the Settings tab in dark mode.
+if [ "${SHOTS_ONLY:-}" = settings ]; then
+  shot 4b-settings 8 -demoSettings 1
+  shot 4c-settings-behavior 8 -demoSettings 1 -demoBehavior 1 -linksInApp 1
+  shot 4e-settings-notifications 8 -demoSettings 1 -demoNotifications 1
+  xcrun simctl ui "$DEV" appearance dark
+  shot 65-dark-settings 8 -demoSettings 1
+  xcrun simctl ui "$DEV" appearance light
   kill %1 2>/dev/null || true; exit 0
 fi
 if [ "${SHOTS_ONLY:-}" = workingchip ]; then
