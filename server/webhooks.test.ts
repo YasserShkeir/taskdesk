@@ -502,3 +502,13 @@ test('webhook base: a tailnet or Taskdesk network name is never offered as publi
   assert.deepEqual(pick({ server: false, publicHosts: [], requestHost: null, rawHost: '127.0.0.1:5270' }), { url: 'http://127.0.0.1:5270', public: false });
   assert.equal(pick({ server: true, publicHosts: [], requestHost: 'taskdesk.example.com', rawHost: null }).public, true);
 });
+
+test('webhook base: a request through the phone listener is told apart (its address is not the web address)', () => {
+  const at = (localPort: number) => ({ socket: { localPort }, headers: {} }) as unknown as import('node:http').IncomingMessage;
+  assert.equal(routes.viaPhoneListener(at(5272)), true);
+  assert.equal(routes.viaPhoneListener(at(5270)), false);
+  // Through the phone listener the phone's own address never becomes the URL: the fallback is marked private.
+  const base = routes.webhookBase({ socket: { localPort: 5272 }, headers: { host: '100.64.0.9:5272' } } as unknown as import('node:http').IncomingMessage);
+  assert.ok(!base.url.includes('100.64.0.9'), base.url);
+  assert.equal(base.public, false);
+});
