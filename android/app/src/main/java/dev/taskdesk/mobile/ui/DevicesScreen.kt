@@ -90,10 +90,9 @@ fun DevicesScreen(api: Api, me: Me? = null, onBack: () -> Unit) {
     }
     // A new device shows up here once it joined.
     LaunchedEffect(join) { while (join != null) { delay(4000); loadMesh() } }
-    // The code (or an error) shows at the top of the page, while its buttons sit below Places: scroll up to it, or
-    // the tap looks like it did nothing.
+    // An error shows at the top of the page: scroll up to it, or the tap looks like it did nothing.
     val list = rememberLazyListState()
-    LaunchedEffect(join, error) { if (join != null || error != null) list.animateScrollToItem(0) }
+    LaunchedEffect(error) { if (error != null) list.animateScrollToItem(0) }
 
     fun add(kind: String) = scope.launch {
         busy = true
@@ -103,37 +102,11 @@ fun DevicesScreen(api: Api, me: Me? = null, onBack: () -> Unit) {
         busy = false
     }
 
-    Page(tr("Environments"), onBack, list) {
+    val P = dev.taskdesk.mobile.SettingsTree.Places
+    // The spec's blocks (web/settings.cases.json "places"): the environments with Add environment, the Taskdesk network
+    // with Add a phone and Add a computer, then the devices on it.
+    Page(tr(dev.taskdesk.mobile.SettingsTree.section("places").key), onBack, list) {
         error?.let { e -> item { Text(e, color = p.danger, modifier = Modifier.padding(16.dp)) } }
-        join?.let { j ->
-            item { Head(if (j.kind == "phone") tr("Scan it with the other phone's Taskdesk app") else tr("Paste it into the desktop app on the computer")) }
-            item {
-                Panel {
-                    if (j.kind == "phone") {
-                        val qr = remember(j.code) { qrBitmap(j.code) }
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Image(qr.asImageBitmap(), tr("Invite link for the Taskdesk network"), Modifier.size(240.dp), filterQuality = FilterQuality.None)
-                        }
-                    } else {
-                        Text(j.code, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, maxLines = 4)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { clipboard.setText(AnnotatedString(j.code)); copied = true }, modifier = Modifier.weight(1f)) { Text(if (copied) tr("Copied") else tr("Copy the code")) }
-                            OutlinedButton(onClick = {
-                                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, j.code)
-                                ctx.startActivity(Intent.createChooser(send, tr("Send it to the computer")))
-                            }) { Text(tr("Send")) }
-                        }
-                    }
-                    TextButton(onClick = { join = null; copied = false }) { Text(tr("Done")) }
-                }
-            }
-            item {
-                val until = j.expires?.let { DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault()).format(it) }
-                Foot((if (until != null) tr("Valid once, until {time}. Keep it private: whoever uses it acts as you.", "time" to until) else tr("Valid once. Keep it private: whoever uses it acts as you.")) + if (j.kind == "phone") "" else " " + tr("On the computer: the desktop app's start page, or its menu File › Server › Add Server…"))
-            }
-        }
-
-        item { Head(tr("Where agents run")) }
         val list = places
         if (list == null) item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
         else {
@@ -157,19 +130,53 @@ fun DevicesScreen(api: Api, me: Me? = null, onBack: () -> Unit) {
             }
             item {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (admin) Button(onClick = { placeName = ""; placeSsh = ""; addingPlace = true }, modifier = Modifier.weight(1f)) { Text(tr("Add a machine over SSH")) }
+                    if (admin) Button(onClick = { placeName = ""; placeSsh = ""; addingPlace = true }, modifier = Modifier.weight(1f)) { Text(tr(P.ADD_ENVIRONMENT)) }
                     OutlinedButton(onClick = { scope.launch { checking = true; loadPlaces(fresh = true); checking = false } }, enabled = !checking) { Text(if (checking) tr("Checking…") else tr("Check again")) }
                 }
             }
         }
         item { Foot(if (admin) tr("Where agents run. Make a place the default for new tasks, or remove a machine no task runs on.") else tr("Where agents run. An admin of the server adds machines and picks the default.")) }
 
-        item { Head(tr("Taskdesk network · my devices")) }
+        item { Head(tr(P.NETWORK)) }
         val m = mesh
         when {
             m == null -> item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
             !m.on -> item { Foot(tr("The Taskdesk network is off on this server. Devices reach it through Tailscale.")) }
             else -> {
+                item {
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { add("phone") }, enabled = !busy, modifier = Modifier.weight(1f)) { Text(tr(P.ADD_PHONE)) }
+                        OutlinedButton(onClick = { add("desktop") }, enabled = !busy, modifier = Modifier.weight(1f)) { Text(tr(P.ADD_COMPUTER)) }
+                    }
+                }
+                join?.let { j ->
+                    item { Foot(if (j.kind == "phone") tr("Scan it with the other phone's Taskdesk app") else tr("Paste it into the desktop app on the computer")) }
+                    item {
+                        Panel {
+                            if (j.kind == "phone") {
+                                val qr = remember(j.code) { qrBitmap(j.code) }
+                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    Image(qr.asImageBitmap(), tr("Invite link for the Taskdesk network"), Modifier.size(240.dp), filterQuality = FilterQuality.None)
+                                }
+                            } else {
+                                Text(j.code, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, maxLines = 4)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = { clipboard.setText(AnnotatedString(j.code)); copied = true }, modifier = Modifier.weight(1f)) { Text(if (copied) tr("Copied") else tr("Copy the code")) }
+                                    OutlinedButton(onClick = {
+                                        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, j.code)
+                                        ctx.startActivity(Intent.createChooser(send, tr("Send it to the computer")))
+                                    }) { Text(tr("Send")) }
+                                }
+                            }
+                            TextButton(onClick = { join = null; copied = false }) { Text(tr("Done")) }
+                        }
+                    }
+                    item {
+                        val until = j.expires?.let { DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault()).format(it) }
+                        Foot((if (until != null) tr("Valid once, until {time}. Keep it private: whoever uses it acts as you.", "time" to until) else tr("Valid once. Keep it private: whoever uses it acts as you.")) + if (j.kind == "phone") "" else " " + tr("On the computer: the desktop app's start page, or its menu File › Server › Add Server…"))
+                    }
+                }
+                item { Head(tr(P.DEVICES)) }
                 if (m.devices.isEmpty()) item { Foot(tr("No device yet. Add your computer or a phone.")) }
                 m.devices.forEach { d ->
                     item(key = "d-" + d.id) {
@@ -185,13 +192,8 @@ fun DevicesScreen(api: Api, me: Me? = null, onBack: () -> Unit) {
                         }
                     }
                 }
-                item {
-                    Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { add("desktop") }, enabled = !busy, modifier = Modifier.weight(1f)) { Text(tr("Add a computer")) }
-                        OutlinedButton(onClick = { add("phone") }, enabled = !busy, modifier = Modifier.weight(1f)) { Text(tr("Add a phone")) }
-                    }
-                }
                 item { Foot(tr("Your devices on this server's own network. Each one reaches only this server, never another person's devices.")) }
+                sharedLinksBlock(api)
             }
         }
 

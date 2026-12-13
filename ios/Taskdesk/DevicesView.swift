@@ -20,6 +20,10 @@ struct DevicesView: View {
     @State private var placeSSH = ""
     @State private var removingPlace: PlaceItem?
     @State private var checking = false
+    /// Shared links (GET /api/mesh/shares): local ports of the server shared on its network; nil: not loaded.
+    @State private var shares: [MeshShareItem]?
+    @Environment(\.openURL) private var openURL
+    private typealias P = SettingsTree.Places
     private var admin: Bool { !store.multiplayer || store.me?.admin == true }
     private let timer = Timer.publish(every: 4, on: .main, in: .common).autoconnect()
 
@@ -30,8 +34,12 @@ struct DevicesView: View {
             List {
                 if let error { Section { Text(error).foregroundStyle(.red).font(.subheadline) }.id("top-error") }
                 if let join { joinSection(join).id("top-join") }
+                // The spec's blocks (SettingsTree.Places): Add environment with the places, Taskdesk network (Add a
+                // phone, Add a computer), Devices on the network, Shared links.
                 placesSection
+                networkSection
                 devicesSection
+                sharesSection
             }
             .onChange(of: join?.code) { _, code in if code != nil { withAnimation { proxy.scrollTo("top-join", anchor: .top) } } }
             .onChange(of: error) { _, e in if e != nil { withAnimation { proxy.scrollTo("top-error", anchor: .top) } } }
@@ -55,33 +63,69 @@ struct DevicesView: View {
         .sheet(isPresented: $addingPlace) { addPlaceSheet }
     }
 
-    @ViewBuilder private var devicesSection: some View {
+    /// Taskdesk network: a join code for a phone (QR code) or a computer (pasted into the desktop app).
+    @ViewBuilder private var networkSection: some View {
         Section {
             if let m = mesh {
                 if !m.on {
                     Text(tr("The Taskdesk network is off on this server. Devices reach it through Tailscale.")).foregroundStyle(.secondary).font(.subheadline)
                 } else {
-                    if m.devices.isEmpty { Text(tr("No device yet. Add your computer or a phone.")).foregroundStyle(.secondary) }
-                    ForEach(m.devices) { d in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(d.name)
-                                if let ip = d.ip { Text(ip).font(.caption.monospaced()).foregroundStyle(.secondary) }
-                            }
-                            Spacer()
-                            Text(state(d)).font(.caption).foregroundStyle(d.online ? Color.green : .secondary)
-                        }
-                        .swipeActions { Button(tr("Remove"), role: .destructive) { removing = d } }
-                        .contextMenu { Button(tr("Remove"), systemImage: "trash", role: .destructive) { removing = d } }
-                    }
-                    Button { Task { await add("desktop") } } label: { Label(tr("Add a computer"), systemImage: "laptopcomputer") }.disabled(busy)
-                    Button { Task { await add("phone") } } label: { Label(tr("Add a phone"), systemImage: "iphone") }.disabled(busy)
+                    Button { Task { await add("phone") } } label: { Label(tr(P.addPhone), systemImage: "iphone") }.disabled(busy)
+                    Button { Task { await add("desktop") } } label: { Label(tr(P.addComputer), systemImage: "laptopcomputer") }.disabled(busy)
                 }
             } else {
                 ProgressView()
             }
-        } header: { Text(tr("Taskdesk network · my devices")) } footer: {
-            if mesh?.on == true { Text(tr("Your devices on this server's own network. Each one reaches only this server, never another person's devices. Swipe left to remove one.")) }
+        } header: { Text(tr(P.network)) }
+    }
+
+    /// Devices on the network: this person's devices on the server's own network, each with its state.
+    @ViewBuilder private var devicesSection: some View {
+        if let m = mesh, m.on {
+            Section {
+                if m.devices.isEmpty { Text(tr("No device yet. Add your computer or a phone.")).foregroundStyle(.secondary) }
+                ForEach(m.devices) { d in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(d.name)
+                            if let ip = d.ip { Text(ip).font(.caption.monospaced()).foregroundStyle(.secondary) }
+                        }
+                        Spacer()
+                        Text(state(d)).font(.caption).foregroundStyle(d.online ? Color.green : .secondary)
+                    }
+                    .swipeActions { Button(tr("Remove"), role: .destructive) { removing = d } }
+                    .contextMenu { Button(tr("Remove"), systemImage: "trash", role: .destructive) { removing = d } }
+                }
+            } header: { Text(tr(P.devices)) } footer: {
+                Text(tr("Your devices on this server's own network. Each one reaches only this server, never another person's devices. Swipe left to remove one."))
+            }
+        }
+    }
+
+    /// Shared links: local ports of the server shared only on its network (an agent's share_port, a preview), as on
+    /// the web (web/Network.tsx): Open (in the app's preview, NetLinks), Copy link, Stop.
+    @ViewBuilder private var sharesSection: some View {
+        Section {
+            if let shares {
+                if shares.isEmpty { Text(tr("No shared links open.")).foregroundStyle(.secondary) }
+                ForEach(shares) { s in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(s.label)
+                        Text(s.people.isEmpty ? tr("Port {port} · Only you", ["port": s.port]) : tr("Port {port} · {people}", ["port": s.port, "people": s.people.joined(separator: ", ")]))
+                            .font(.caption).foregroundStyle(.secondary)
+                        HStack(spacing: 16) {
+                            Button(tr("Open")) { if let u = URL(string: s.link) { openURL(u) } }
+                            Button(tr("Copy link")) { UIPasteboard.general.string = s.link }
+                            Button(tr("Stop"), role: .destructive) { Task { await stopShare(s) } }
+                        }
+                        .buttonStyle(.borderless).font(.subheadline)
+                    }
+                }
+            } else {
+                ProgressView()
+            }
+        } header: { Text(tr(P.sharedLinks)) } footer: {
+            Text(tr("Local ports shared only on this server's network. They do not work outside the network."))
         }
     }
 
@@ -111,7 +155,7 @@ struct DevicesView: View {
                     }
                 }
                 if admin {
-                    Button { placeName = ""; placeSSH = ""; addingPlace = true } label: { Label(tr("Add a machine over SSH"), systemImage: "plus") }
+                    Button { placeName = ""; placeSSH = ""; addingPlace = true } label: { Label(tr(P.addEnvironment), systemImage: "plus") }
                 }
                 Button { Task { await checkPlaces() } } label: {
                     HStack { Label(tr("Check again"), systemImage: "arrow.clockwise"); Spacer(); if checking { ProgressView() } }
@@ -119,7 +163,7 @@ struct DevicesView: View {
             } else {
                 ProgressView()
             }
-        } header: { Text(tr("Where agents run")) } footer: {
+        } footer: {
             Text(tr("Where agents run.") + " " + (admin
                 ? tr("Swipe left on a place to make it the default for new tasks, or to remove a machine no task runs on.")
                 : tr("An admin of the server adds machines and picks the default.")))
@@ -204,7 +248,23 @@ struct DevicesView: View {
     private func load() async {
         async let a: Void = loadMesh()
         async let b: Void = loadPlaces()
-        _ = await (a, b)
+        async let c: Void = loadShares()
+        _ = await (a, b, c)
+    }
+
+    private func loadShares() async {
+        guard let api = store.api else { return }
+        if let r = try? await api.meshShares() { shares = r } else if shares == nil { shares = [] }
+    }
+
+    private func stopShare(_ s: MeshShareItem) async {
+        guard let api = store.api else { return }
+        do {
+            try await api.stopMeshShare(s.id)
+            shares?.removeAll { $0.id == s.id }
+            error = nil
+        } catch { self.error = error.localizedDescription }
+        await loadShares()
     }
 
     private func loadMesh() async {
